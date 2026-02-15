@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily X & Threads Content — Human Style with Links & Images"""
+"""Daily X & Threads Content — With Image Sourcing (Fixed)"""
 
 import os
 import sys
@@ -7,54 +7,94 @@ sys.path.insert(0, '/Users/cortana/.openclaw/workspace/projects/content-scraper'
 
 from scraper import Database, ContentAnalyzer
 import requests
+import html
 
 # Telegram config
 TOKEN = "8572628843:AAFFl71Dpj3DRyAYJrCRJ66sYBGKJV3y9PA"
 CHAT_ID = "8148840480"
 
-def send_telegram_message(text, image_url=None):
-    """Send message via Telegram HTTP API"""
-    if image_url:
-        # Send photo with caption
-        url = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
-        payload = {
-            "chat_id": CHAT_ID,
-            "photo": image_url,
-            "caption": text[:1024],  # Telegram caption limit
-            "parse_mode": "Markdown"
-        }
-    else:
-        # Send text only
-        url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-        payload = {
-            "chat_id": CHAT_ID,
-            "text": text,
-            "parse_mode": "Markdown"
-        }
-    
+def clean_text(text):
+    """Clean text for Telegram Markdown"""
+    # Escape special Markdown characters
+    text = text.replace('_', '\\_').replace('*', '\\*').replace('[', '\\[').replace(']', '\\]')
+    return text
+
+def get_reddit_thumbnail(story):
+    """Fetch thumbnail image from Reddit post"""
+    try:
+        url = story.get('url', '')
+        if 'reddit.com/r/' in url and '/comments/' in url:
+            parts = url.split('/')
+            if len(parts) >= 7:
+                post_id = parts[6]
+                json_url = f"https://www.reddit.com/comments/{post_id}.json"
+                headers = {'User-Agent': 'Mozilla/5.0 (ContentBot/1.0)'}
+                r = requests.get(json_url, headers=headers, timeout=5)
+                if r.status_code == 200:
+                    data = r.json()
+                    if data and len(data) > 0 and 'data' in data[0]:
+                        children = data[0]['data'].get('children', [])
+                        if children:
+                            post_data = children[0]['data']
+                            thumbnail = post_data.get('thumbnail')
+                            if thumbnail and thumbnail not in ['self', 'default', 'nsfw', '']:
+                                # Decode HTML entities
+                                return html.unescape(thumbnail)
+                            preview = post_data.get('preview', {})
+                            if preview and 'images' in preview:
+                                images = preview['images']
+                                if images:
+                                    source = images[0].get('source', {})
+                                    if source and 'url' in source:
+                                        return html.unescape(source['url'])
+        return None
+    except Exception as e:
+        print(f"Could not fetch image: {e}")
+        return None
+
+def send_telegram_photo(image_url, caption):
+    """Send photo with caption"""
+    url = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
+    payload = {
+        "chat_id": CHAT_ID,
+        "photo": image_url,
+        "caption": caption[:1024],
+        "parse_mode": "Markdown"
+    }
     try:
         r = requests.post(url, json=payload, timeout=10)
         return r.json().get('ok', False)
     except Exception as e:
-        print(f"❌ Telegram error: {e}")
+        print(f"Photo error: {e}")
+        return False
+
+def send_telegram_message(text):
+    """Send text message"""
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": text,
+        "parse_mode": "Markdown"
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=10)
+        return r.json().get('ok', False)
+    except Exception as e:
+        print(f"Message error: {e}")
         return False
 
 def generate_x_post(title, url, score):
     """Generate human-sounding X post"""
+    import random
     
-    # Human hooks (varied, conversational)
     hooks = [
-        f"Okay this is actually wild 👀\n\n{title}",
-        f"Just saw this and had to share:\n\n{title}",
-        f"Tech Twitter is going to lose it over this:\n\n{title}",
-        f"Can't believe I'm reading this rn:\n\n{title}",
-        f"Hot take: this matters more than people think\n\n{title}",
+        f"Okay this is actually wild",
+        f"Just saw this and had to share",
+        f"Tech Twitter is going to lose it over this",
+        f"Can't believe I'm reading this rn",
+        f"Hot take: this matters more than people think",
     ]
     
-    import random
-    hook = random.choice(hooks)
-    
-    # Add engagement/question
     closers = [
         "Thoughts?",
         "What's your take?",
@@ -62,19 +102,20 @@ def generate_x_post(title, url, score):
         "Wild times we live in",
         "The implications here are huge",
     ]
+    
+    hook = random.choice(hooks)
     closer = random.choice(closers)
     
-    # Build full post
-    post = f"{hook}\n\n{closer}\n\n{url}"
+    post = f"{hook}\n\n{title}\n\n{closer}\n\n{url}"
     
-    # Keep under 280 chars
     if len(post) > 280:
-        post = f"{hook[:200]}...\n\n{url}"
+        post = f"{hook}\n\n{title[:200]}...\n\n{url}"
     
     return post
 
 def generate_threads_post(title, url, score):
     """Generate conversational Threads post"""
+    import random
     
     openings = [
         "I just read something that actually stopped me mid-scroll",
@@ -97,33 +138,9 @@ def generate_threads_post(title, url, score):
         "Genuinely curious how this lands for everyone else",
     ]
     
-    import random
-    
-    post = f"""{random.choice(openings)}
-
-{title}
-
-{random.choice(reactions)}
-
-{random.choice(questions)}
-
-🔗 {url}
-
-#tech #ai #news #future"""
+    post = f"{random.choice(openings)}\n\n{title}\n\n{random.choice(reactions)}\n\n{random.choice(questions)}\n\n{url}\n\n#tech #ai #news #future"
     
     return post
-
-def get_story_image(story):
-    """Try to get image URL from story"""
-    # Reddit posts often have thumbnail previews
-    url = story.get('url', '')
-    
-    # If it's a Reddit post, we can try to construct preview URL
-    if 'reddit.com' in url:
-        # Reddit posts don't have easy image URLs without scraping
-        return None
-    
-    return None  # For now, no image extraction
 
 def main():
     # Get stories
@@ -135,62 +152,50 @@ def main():
         print("❌ No stories found")
         return
     
-    # Build message for main story (with image if available)
+    # Get main story
     main_story = top_stories[0]
-    main_title = main_story['title'][:120] + "..." if len(main_story['title']) > 120 else main_story['title']
+    main_title = main_story['title'][:100] + "..." if len(main_story['title']) > 100 else main_story['title']
     main_url = main_story.get('url', 'https://reddit.com')
     main_score = main_story['score']
     
-    # Check for thumbnail/image
-    image_url = get_story_image(main_story)
+    print(f"📸 Fetching image...")
+    image_url = get_reddit_thumbnail(main_story)
     
-    message = f"""📰 *DAILY CONTENT PACK* — {os.popen('date +%B %d').read().strip()}
-
-🔥 *MAIN STORY* ({main_score:,}🔥)
-*{main_title}*
-
-🐦 *X POST:*
-```
-{generate_x_post(main_title, main_url, main_score)}
-```
-
-📱 *THREADS:*
-```
-{generate_threads_post(main_title, main_url, main_score)}
-```
-
-🔗 *Link:* {main_url}
-
----
-
-📌 *More stories below 👇*"""
-    
-    # Send main story (with image if we have one)
     if image_url:
-        send_telegram_message(message, image_url)
+        print(f"✅ Found image!")
     else:
-        send_telegram_message(message)
+        print("⚠️ No image found")
     
-    # Send additional stories (text only, compact)
+    # Build messages (without Markdown code blocks to avoid parsing issues)
+    header = f"📰 MORNING CONTENT PACK ☕️\n\n🔥 TODAY'S TOP STORY ({main_score:,}🔥)\n{main_title}"
+    
+    x_section = f"\n\n🐦 X POST:\n{generate_x_post(main_title, main_url, main_score)}"
+    
+    threads_section = f"\n\n📱 THREADS:\n{generate_threads_post(main_title, main_url, main_score)}"
+    
+    footer = f"\n\n🔗 Source: {main_url}\n\n---\n\n📌 More stories coming 👇"
+    
+    # Try sending with image first
+    if image_url:
+        caption = header + x_section + "\n\n(See Threads version below)" + footer
+        if send_telegram_photo(image_url, caption):
+            print("✅ Main story with image sent!")
+        else:
+            # Fallback to text
+            send_telegram_message(header + x_section + threads_section + footer)
+    else:
+        send_telegram_message(header + x_section + threads_section + footer)
+    
+    # Send additional stories
     for i, story in enumerate(top_stories[1:], 2):
-        title = story['title'][:100] + "..." if len(story['title']) > 100 else story['title']
+        title = story['title'][:90] + "..." if len(story['title']) > 90 else story['title']
         url = story.get('url', 'https://reddit.com')
         score = story['score']
         
-        x_post = generate_x_post(title, url, score)
-        
-        follow_up = f"""*{i}. {title}* ({score:,}🔥)
-
-🐦 *Quick X Post:*
-```
-{x_post}
-```
-
-🔗 {url}"""
-        
+        follow_up = f"{i}. {title} ({score:,}🔥)\n\n🐦 X Post:\n{generate_x_post(title, url, score)}\n\n🔗 {url}"
         send_telegram_message(follow_up)
     
-    print(f"✅ Delivered {len(top_stories)} stories to Telegram!")
+    print(f"✅ Done! {len(top_stories)} stories delivered")
 
 if __name__ == "__main__":
     main()
