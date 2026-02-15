@@ -1,0 +1,26 @@
+{
+  "reddit": {
+    "subreddits": [
+      "technology",
+      "artificial",
+      "MachineLearning",
+      "singularity",
+      "futurology",
+      "startups"
+    ],
+    "posts_per_subreddit": 25
+  },
+  "telegram": {
+    "bot_token": "",
+    "chat_id": ""
+  },
+  "digest": {
+    "stories_per_daily": 5,
+    "scripts_per_story": 3,
+    "output_dir": "digests"
+  },
+  "scheduling": {
+    "hour": 8,
+    "minute": 0
+  }
+}
